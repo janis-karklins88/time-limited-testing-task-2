@@ -108,8 +108,40 @@ class AdoptionEligibilityServiceTest {
     }
 
     @Test
+    void evaluateAdoption_rejectsWhenAnimalIsAlreadyAdopted() {
+        Adopter adopter = eligibleAdopter(1L);
+        Animal animal = animal(100L, AnimalType.DOG, 3, AnimalStatus.ADOPTED);
+        when(adopterRepository.findById(1L)).thenReturn(Optional.of(adopter));
+        when(animalRepository.findById(100L)).thenReturn(Optional.of(animal));
+
+        AdoptionResult result = service.evaluateAdoption(1L, 100L);
+
+        assertThat(result.approved()).isFalse();
+        assertThat(result.reason()).isEqualTo(RejectionReasons.ANIMAL_NOT_AVAILABLE);
+        assertThat(result.priorityScore()).isZero();
+
+        verifyNoInteractions(auditLogger, notificationClient);
+    }
+
+    @Test
+    void evaluateAdoption_rejectsWhenAnimalStatusIsNull() {
+        Adopter adopter = eligibleAdopter(1L);
+        Animal animal = animal(100L, AnimalType.DOG, 3, null);
+        when(adopterRepository.findById(1L)).thenReturn(Optional.of(adopter));
+        when(animalRepository.findById(100L)).thenReturn(Optional.of(animal));
+
+        AdoptionResult result = service.evaluateAdoption(1L, 100L);
+
+        assertThat(result.approved()).isFalse();
+        assertThat(result.reason()).isEqualTo(RejectionReasons.ANIMAL_NOT_AVAILABLE);
+        assertThat(result.priorityScore()).isZero();
+
+        verifyNoInteractions(auditLogger, notificationClient);
+    }
+
+    @Test
     void evaluateAdoption_rejectsUnderageAdopterAndAuditsReason() {
-        Adopter adopter = new Adopter(1L, "Janis", "janis@gmail.com", 17, 0, 0, false, false);
+        Adopter adopter = adopter(17, 0, 0, false, false);
         Animal animal = availableAnimal(100L, AnimalType.DOG, 3);
         when(adopterRepository.findById(1L)).thenReturn(Optional.of(adopter));
         when(animalRepository.findById(100L)).thenReturn(Optional.of(animal));
@@ -127,7 +159,7 @@ class AdoptionEligibilityServiceTest {
 
     @Test
     void evaluateAdoption_rejectsWhenStandardPropertyPetLimitIsReached() {
-        Adopter adopter = new Adopter(1L, "Janis", "janis@gmail.com", 30, 3, 0, false, false);
+        Adopter adopter = adopter(30, 3, 0, false, false);
         Animal animal = availableAnimal(100L, AnimalType.DOG, 3);
         when(adopterRepository.findById(1L)).thenReturn(Optional.of(adopter));
         when(animalRepository.findById(100L)).thenReturn(Optional.of(animal));
@@ -145,7 +177,7 @@ class AdoptionEligibilityServiceTest {
 
     @Test
     void evaluateAdoption_rejectsWhenLargePropertyPetLimitIsReached() {
-        Adopter adopter = new Adopter(1L, "Janis", "janis@gmail.com", 30, 5, 0, true, false);
+        Adopter adopter = adopter(30, 5, 0, true, false);
         Animal animal = availableAnimal(100L, AnimalType.DOG, 3);
         when(adopterRepository.findById(1L)).thenReturn(Optional.of(adopter));
         when(animalRepository.findById(100L)).thenReturn(Optional.of(animal));
@@ -180,8 +212,26 @@ class AdoptionEligibilityServiceTest {
     }
 
     @Test
+    void evaluateAdoption_rejectsBirdWhenAdopterHasNoExoticPermit() {
+        Adopter adopter = eligibleAdopter(1L);
+        Animal animal = availableAnimal(100L, AnimalType.BIRD, 2);
+        when(adopterRepository.findById(1L)).thenReturn(Optional.of(adopter));
+        when(animalRepository.findById(100L)).thenReturn(Optional.of(animal));
+
+        AdoptionResult result = service.evaluateAdoption(1L, 100L);
+
+        assertThat(result.approved()).isFalse();
+        assertThat(result.reason()).isEqualTo(RejectionReasons.EXOTIC_PERMIT_REQUIRED);
+        assertThat(result.priorityScore()).isZero();
+
+        verify(auditLogger).logRejection(1L, 100L, RejectionReason.NO_EXOTIC_PERMIT);
+        verifyNoInteractions(notificationClient);
+        verifyNoMoreInteractions(auditLogger);
+    }
+
+    @Test
     void evaluateAdoption_approvesNonExoticAnimalWhenAdopterHasNoExoticPermit() {
-        Adopter adopter = new Adopter(1L, "Janis", "janis@gmail.com", 30, 0, 0, false, false);
+        Adopter adopter = adopter(30, 0, 0, false, false);
         Animal animal = availableAnimal(100L, AnimalType.DOG, 3);
         when(adopterRepository.findById(1L)).thenReturn(Optional.of(adopter));
         when(animalRepository.findById(100L)).thenReturn(Optional.of(animal));
@@ -190,6 +240,7 @@ class AdoptionEligibilityServiceTest {
 
         assertThat(result.approved()).isTrue();
         assertThat(result.priorityScore()).isZero();
+        assertThat(result.reason()).isEqualTo("Approved");
 
         verify(auditLogger).logApproval(1L, 100L, 0);
         verify(notificationClient).sendApprovalNotification("janis@gmail.com", "Bella");
@@ -205,27 +256,27 @@ class AdoptionEligibilityServiceTest {
                         0),
                 Arguments.of(
                         "adopter age exactly eighteen is approved",
-                        new Adopter(1L, "Janis", "janis@gmail.com", 18, 0, 0, false, false),
+                        adopter(18, 0, 0, false, false),
                         availableAnimal(100L, AnimalType.DOG, 3),
                         0),
                 Arguments.of(
                         "standard property allows two current pets",
-                        new Adopter(1L, "Janis", "janis@gmail.com", 30, 2, 0, false, false),
+                        adopter(30, 2, 0, false, false),
                         availableAnimal(100L, AnimalType.DOG, 3),
                         0),
                 Arguments.of(
                         "previous adopter receives first experience bonus",
-                        new Adopter(1L, "Janis", "janis@gmail.com", 30, 0, 1, false, false),
+                        adopter(30, 0, 1, false, false),
                         availableAnimal(100L, AnimalType.CAT, 4),
                         10),
                 Arguments.of(
                         "very experienced adopter receives both experience bonuses",
-                        new Adopter(1L, "Janis", "janis@gmail.com", 30, 0, 4, false, false),
+                        adopter(30, 0, 4, false, false),
                         availableAnimal(100L, AnimalType.CAT, 4),
                         15),
                 Arguments.of(
                         "large property allows fourth current pet and adds property bonus",
-                        new Adopter(1L, "Janis", "janis@gmail.com", 30, 4, 0, true, false),
+                        adopter(30, 4, 0, true, false),
                         availableAnimal(100L, AnimalType.DOG, 3),
                         7),
                 Arguments.of(
@@ -235,7 +286,7 @@ class AdoptionEligibilityServiceTest {
                         20),
                 Arguments.of(
                         "exotic animal is approved when adopter has permit",
-                        new Adopter(1L, "Janis", "janis@gmail.com", 30, 0, 0, false, true),
+                        adopter(30, 0, 0, false, true),
                         availableAnimal(100L, AnimalType.BIRD, 2),
                         0));
     }
@@ -262,22 +313,22 @@ class AdoptionEligibilityServiceTest {
                         0),
                 Arguments.of(
                         "first experience bonus",
-                        new Adopter(1L, "Janis", "janis@gmail.com", 30, 0, 1, false, false),
+                        adopter(30, 0, 1, false, false),
                         availableAnimal(100L, AnimalType.DOG, 3),
                         10),
                 Arguments.of(
                         "three previous adoptions still only receives first experience bonus",
-                        new Adopter(1L, "Janis", "janis@gmail.com", 30, 0, 3, false, false),
+                        adopter(30, 0, 3, false, false),
                         availableAnimal(100L, AnimalType.DOG, 3),
                         10),
                 Arguments.of(
                         "both experience bonuses",
-                        new Adopter(1L, "Janis", "janis@gmail.com", 30, 0, 4, false, false),
+                        adopter(30, 0, 4, false, false),
                         availableAnimal(100L, AnimalType.DOG, 3),
                         15),
                 Arguments.of(
                         "large property bonus",
-                        new Adopter(1L, "Janis", "janis@gmail.com", 30, 0, 0, true, false),
+                        adopter(30, 0, 0, true, false),
                         availableAnimal(100L, AnimalType.DOG, 3),
                         15),
                 Arguments.of(
@@ -292,12 +343,12 @@ class AdoptionEligibilityServiceTest {
                         20),
                 Arguments.of(
                         "pet penalty",
-                        new Adopter(1L, "Janis", "janis@gmail.com", 30, 2, 1, false, false),
+                        adopter(30, 2, 1, false, false),
                         availableAnimal(100L, AnimalType.DOG, 3),
                         6),
                 Arguments.of(
                         "negative score becomes zero",
-                        new Adopter(1L, "Janis", "janis@gmail.com", 30, 3, 0, false, false),
+                        adopter(30, 3, 0, false, false),
                         availableAnimal(100L, AnimalType.DOG, 3),
                         0),
                 Arguments.of(
@@ -309,6 +360,16 @@ class AdoptionEligibilityServiceTest {
 
     private static Adopter eligibleAdopter(Long id) {
         return new Adopter(id, "Janis", "janis@gmail.com", 30, 0, 0, false, false);
+    }
+
+    private static Adopter adopter(
+            int age,
+            int currentPetCount,
+            int previousAdoptions,
+            boolean largeProperty,
+            boolean exoticPermit) {
+        return new Adopter(1L, "Janis", "janis@gmail.com", age, currentPetCount,
+                previousAdoptions, largeProperty, exoticPermit);
     }
 
     private static Animal availableAnimal(Long id, AnimalType type, Integer age) {
